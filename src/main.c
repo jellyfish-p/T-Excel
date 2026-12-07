@@ -148,6 +148,10 @@ int wmain(int argc, wchar_t **wide_argv) {
     UINT saved_output_cp = GetConsoleOutputCP();
     if (saved_output_cp) SetConsoleOutputCP(CP_UTF8);
     int result = converted == argc ? run_arguments(argc, argv) : 1;
+    /* Complete UTF-8 output before restoring the host console's code page;
+     * stdio is allowed to retain buffered bytes until process shutdown. */
+    if (fflush(stdout) == EOF) result = 1;
+    if (fflush(stderr) == EOF) result = 1;
     if (saved_output_cp) SetConsoleOutputCP(saved_output_cp);
     for (int i = 0; i < converted; ++i) free(argv[i]);
     free(argv); return result;

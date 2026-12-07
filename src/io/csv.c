@@ -145,16 +145,36 @@ static bool write_field(FILE *file, const char *text) {
     return !quoted || fputc('"', file) != EOF;
 }
 
+/* A temporary sibling must not append to the destination's basename: a legal
+ * 250-byte filename would otherwise exceed the filesystem component limit.
+ * Preserve the parent (and Windows drive-relative prefix) so rename stays on
+ * the same volume and retains its all-or-nothing replacement behavior. */
+static char *temporary_sibling(const char *path) {
+    static const char name[] = ".texcel-XXXXXX";
+    const char *separator = strrchr(path, '/');
+#ifdef _WIN32
+    const char *backslash = strrchr(path, '\\');
+    if (backslash && (!separator || backslash > separator)) separator = backslash;
+#endif
+    size_t prefix = separator ? (size_t)(separator - path) + 1 : 0;
+#ifdef _WIN32
+    if (!prefix && path[0] && path[1] == ':') prefix = 2;
+#endif
+    if (prefix > (size_t)-1 - sizeof(name)) return NULL;
+    char *temporary = malloc(prefix + sizeof(name));
+    if (!temporary) return NULL;
+    memcpy(temporary, path, prefix);
+    memcpy(temporary + prefix, name, sizeof(name));
+    return temporary;
+}
+
 /* Write beside the destination, then atomically replace it only after close. */
 static bool save_csv(const Sheet *sheet, const char *path, bool values,
                      char *error, size_t capacity) {
     fail(error, capacity, "");
     if (!sheet || !path || !*path) { fail(error, capacity, "Missing sheet or CSV path"); return false; }
-    size_t n = strlen(path);
-    if (n > (size_t)-1 - 12) { fail(error, capacity, "CSV path too long"); return false; }
-    char *temp = malloc(n + 12);
+    char *temp = temporary_sibling(path);
     if (!temp) { fail(error, capacity, "Cannot allocate temporary path"); return false; }
-    snprintf(temp, n + 12, "%s.tmp.XXXXXX", path);
     FILE *file = texcel_tempfile(temp);
     if (!file) { free(temp); fail(error, capacity, "Cannot create temporary CSV file"); return false; }
     size_t rows = 0, cols = 0;

@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "platform.h"
+#include <errno.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
@@ -29,8 +31,45 @@ char *texcel_wide_to_utf8(const wchar_t *text) {
     }
     return utf8;
 }
+
+/* Resolve relative/drive-relative paths before applying the extended-length
+ * namespace. This keeps every file operation Unicode-safe beyond MAX_PATH
+ * without depending on a machine-wide registry setting or an app manifest.
+ * Explicit device/extended paths already name their namespace and stay intact. */
+static wchar_t *file_path(const char *path) {
+    if (!path || !*path) { errno = EINVAL; return NULL; }
+    wchar_t *wide = texcel_utf8_to_wide(path);
+    if (!wide) return NULL;
+    for (wchar_t *p = wide; *p; ++p) if (*p == L'/') *p = L'\\';
+    if (wcsncmp(wide, L"\\\\?\\", 4) == 0 || wcsncmp(wide, L"\\\\.\\", 4) == 0)
+        return wide;
+
+    DWORD capacity = GetFullPathNameW(wide, 0, NULL, NULL);
+    if (!capacity || capacity > 32767u) { free(wide); return NULL; }
+    wchar_t *absolute = malloc((size_t)capacity * sizeof(*absolute));
+    if (!absolute) { free(wide); return NULL; }
+    DWORD length = GetFullPathNameW(wide, capacity, absolute, NULL);
+    free(wide);
+    if (!length || length >= capacity) { free(absolute); return NULL; }
+    if (length < MAX_PATH) return absolute;
+
+    bool unc = absolute[0] == L'\\' && absolute[1] == L'\\';
+    size_t prefix = unc ? 8u : 4u;
+    size_t skip = unc ? 2u : 0u;
+    size_t total = prefix + (size_t)length - skip;
+    if (total >= 32767u) { free(absolute); errno = ENAMETOOLONG; return NULL; }
+    wchar_t *extended = malloc((total + 1) * sizeof(*extended));
+    if (extended) {
+        memcpy(extended, unc ? L"\\\\?\\UNC\\" : L"\\\\?\\", prefix * sizeof(*extended));
+        memcpy(extended + prefix, absolute + skip,
+               ((size_t)length - skip + 1) * sizeof(*extended));
+    }
+    free(absolute);
+    return extended;
+}
+
 FILE *texcel_fopen(const char *path, const char *mode) {
-    wchar_t *wide_path = texcel_utf8_to_wide(path), *wide_mode = texcel_utf8_to_wide(mode);
+    wchar_t *wide_path = file_path(path), *wide_mode = texcel_utf8_to_wide(mode);
     FILE *file = wide_path && wide_mode ? _wfopen(wide_path, wide_mode) : NULL;
     free(wide_path); free(wide_mode);
     return file;
@@ -46,7 +85,7 @@ FILE *texcel_tempfile(char *path) {
             path[length - 6 + i] = "0123456789abcdefghijklmnopqrstuvwxyz"[seed % 36];
             seed /= 36;
         }
-        wchar_t *wide = texcel_utf8_to_wide(path);
+        wchar_t *wide = file_path(path);
         if (!wide) return NULL;
         HANDLE handle = CreateFileW(wide, GENERIC_READ | GENERIC_WRITE, 0, NULL,
                                      CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -65,13 +104,13 @@ FILE *texcel_tempfile(char *path) {
     return NULL;
 }
 int texcel_replace_file(const char *temporary, const char *destination) {
-    wchar_t *from = texcel_utf8_to_wide(temporary), *to = texcel_utf8_to_wide(destination);
+    wchar_t *from = file_path(temporary), *to = file_path(destination);
     int result = from && to && MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
     free(from); free(to);
     return result;
 }
 int texcel_remove_file(const char *path) {
-    wchar_t *wide = texcel_utf8_to_wide(path);
+    wchar_t *wide = file_path(path);
     int result = wide && DeleteFileW(wide) ? 0 : -1;
     free(wide);
     return result;

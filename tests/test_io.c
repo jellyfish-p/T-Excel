@@ -6,6 +6,8 @@
 #include <string.h>
 #include "platform.h"
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <direct.h>
 #include <io.h>
 #define unlink _unlink
@@ -23,6 +25,92 @@ static void contents(const char *path, const char *text) {
     assert(fwrite(text, 1, strlen(text), file) == strlen(text));
     assert(fclose(file) == 0);
 }
+
+/* Use a unique parent so a long legal basename cannot overwrite any unrelated
+ * file. On Windows this also exceeds MAX_PATH after resolving the full path. */
+static void long_filename_roundtrip(Sheet *sheet) {
+    char directory[] = "texcel-long-name-XXXXXX";
+    FILE *temporary = texcel_tempfile(directory);
+    assert(temporary && fclose(temporary) == 0);
+    assert(texcel_remove_file(directory) == 0);
+    assert(make_directory(directory) == 0);
+    char name[251], path[512], error[256];
+    memset(name, 'x', 246);
+    memcpy(name + 246, ".csv", 5);
+    int length = snprintf(path, sizeof(path), "%s/%s", directory, name);
+    assert(length > 0 && (size_t)length < sizeof(path));
+    assert(sheet_save_csv(sheet, path, error, sizeof(error)));
+    /* Replacement, read and delete must use the same long-path convention. */
+    assert(sheet_save_csv(sheet, path, error, sizeof(error)));
+    Sheet *copy = sheet_load_csv(path, 0, 0, error, sizeof(error));
+    assert(copy && strcmp(sheet_raw(copy, 0, 0), sheet_raw(sheet, 0, 0)) == 0);
+    sheet_destroy(copy);
+    assert(texcel_remove_file(path) == 0);
+    assert(rmdir(directory) == 0);
+}
+
+#ifdef _WIN32
+/* Build fixture directories through explicit extended names so the test does
+ * not depend on registry LongPathsEnabled or an executable manifest. */
+static wchar_t *extended_fixture_path(const char *path) {
+    wchar_t *wide = texcel_utf8_to_wide(path);
+    assert(wide);
+    DWORD capacity = GetFullPathNameW(wide, 0, NULL, NULL);
+    assert(capacity);
+    wchar_t *absolute = calloc((size_t)capacity, sizeof(*absolute));
+    assert(absolute);
+    DWORD length = GetFullPathNameW(wide, capacity, absolute, NULL);
+    free(wide);
+    assert(length && length < capacity);
+    bool unc = absolute[0] == L'\\' && absolute[1] == L'\\';
+    size_t prefix = unc ? 8u : 4u, skip = unc ? 2u : 0u;
+    wchar_t *result = calloc(prefix + (size_t)length - skip + 1, sizeof(*result));
+    assert(result);
+    memcpy(result, unc ? L"\\\\?\\UNC\\" : L"\\\\?\\", prefix * sizeof(*result));
+    memcpy(result + prefix, absolute + skip, ((size_t)length - skip + 1) * sizeof(*result));
+    free(absolute);
+    return result;
+}
+
+static void windows_long_directory_roundtrip(Sheet *sheet) {
+    static const char component[] = "/abcdefghijklmnopqrstuvwxyz0123456789";
+    char directory[] = "texcel-long-path-XXXXXX";
+    FILE *temporary = texcel_tempfile(directory);
+    assert(temporary && fclose(temporary) == 0);
+    assert(texcel_remove_file(directory) == 0);
+    char nested[1024];
+    snprintf(nested, sizeof(nested), "%s", directory);
+    size_t lengths[9];
+    for (size_t level = 0; level < 9; ++level) {
+        if (level) {
+            size_t end = strlen(nested);
+            memcpy(nested + end, component, sizeof(component));
+        }
+        lengths[level] = strlen(nested);
+        wchar_t *wide = extended_fixture_path(nested);
+        assert(CreateDirectoryW(wide, NULL));
+        free(wide);
+    }
+    char path[1200], error[256];
+    snprintf(path, sizeof(path), "%s/中文.csv", nested);
+    assert(strlen(path) > MAX_PATH);
+    assert(sheet_save_csv(sheet, path, error, sizeof(error)));
+    assert(sheet_save_csv(sheet, path, error, sizeof(error)));
+    Sheet *copy = sheet_load_csv(path, 0, 0, error, sizeof(error));
+    assert(copy && strcmp(sheet_raw(copy, 0, 0), sheet_raw(sheet, 0, 0)) == 0);
+    sheet_destroy(copy);
+    assert(texcel_remove_file(path) == 0);
+    for (size_t level = 9; level > 0; --level) {
+        nested[lengths[level - 1]] = '\0';
+        wchar_t *wide = extended_fixture_path(nested);
+        assert(RemoveDirectoryW(wide));
+        free(wide);
+    }
+    assert(!texcel_utf8_to_wide("\xff"));
+    const wchar_t unpaired_surrogate[] = {0xd800, 0};
+    assert(!texcel_wide_to_utf8(unpaired_surrogate));
+}
+#endif
 
 int main(void) {
     char path[] = "texcel-csv-test-XXXXXX";
@@ -126,8 +214,13 @@ int main(void) {
     snprintf(destination, sizeof destination, "%s/existing", directory);
     assert(make_directory(destination) == 0);
     assert(!sheet_save_csv(sheet, destination, error, sizeof error));
+#ifdef _WIN32
+    struct _stat info;
+    assert(_stat(destination, &info) == 0 && (info.st_mode & _S_IFMT) == _S_IFDIR);
+#else
     struct stat info;
     assert(stat(destination, &info) == 0 && S_ISDIR(info.st_mode));
+#endif
     assert(rmdir(destination) == 0);
     assert(rmdir(directory) == 0);
     char unicode_path[256];
@@ -139,6 +232,10 @@ int main(void) {
     assert(copy && strcmp(sheet_raw(copy, 0, 0), "上海") == 0);
     sheet_destroy(copy);
     assert(texcel_remove_file(unicode_path) == 0);
+    long_filename_roundtrip(sheet);
+#ifdef _WIN32
+    windows_long_directory_roundtrip(sheet);
+#endif
     sheet_destroy(sheet);
     assert(unlink(path) == 0);
     puts("CSV tests passed");

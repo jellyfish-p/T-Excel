@@ -5,7 +5,8 @@
 #include <wchar.h>
 
 /* Paths are UTF-8 on every platform; all returned streams belong to the caller.
- * Temp templates end in XXXXXX and are updated only for exclusively created files. */
+ * Windows resolves long paths at the OS boundary without changing caller buffers.
+ * Temp templates end in XXXXXX; successful calls exclusively create the file. */
 FILE *texcel_fopen(const char *path, const char *mode);
 FILE *texcel_tempfile(char *path_template);
 int texcel_replace_file(const char *temporary, const char *destination);
