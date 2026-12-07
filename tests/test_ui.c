@@ -82,14 +82,21 @@ int main(int argc, char **argv)
 {
     Terminal terminal = {.fd = -1, .pid = -1, .deadline = now() + 12};
     char directory[] = "/tmp/texcel-ui-XXXXXX", path[256] = "";
+    bool invalid_input = argc == 3 && strcmp(argv[2], "--invalid-utf8") == 0;
     const char *failure = NULL;
     Sheet *sheet = NULL;
     int status = 0;
     bool reaped = false;
 #define CHECK(condition, message) do { if (!(condition)) { failure = (message); goto cleanup; } } while (0)
-    CHECK(argc == 2, "expected executable path");
+    CHECK(argc == 2 || invalid_input, "expected executable path");
     CHECK(mkdtemp(directory), "cannot create temporary directory");
     snprintf(path, sizeof path, "%s/book.csv", directory);
+    if (invalid_input) {
+        FILE *input = fopen(path, "wb");
+        CHECK(input, "cannot create malformed UTF-8 fixture");
+        bool written = fputs("7,=A1*2,valid-prefix\xff-tail\r\n", input) >= 0;
+        CHECK(fclose(input) == 0 && written, "cannot write malformed UTF-8 fixture");
+    }
     struct winsize size = {.ws_row = 32, .ws_col = 120};
     terminal.pid = forkpty(&terminal.fd, NULL, NULL, &size);
     CHECK(terminal.pid >= 0, "forkpty failed");
@@ -100,12 +107,22 @@ int main(int argc, char **argv)
 #else
         setenv("LC_ALL", "C.UTF-8", 1);
 #endif
-        execl(argv[1], argv[1], "--empty", (char *)NULL);
+        execl(argv[1], argv[1], invalid_input ? path : "--empty", (char *)NULL);
         _exit(127);
     }
     CHECK(fcntl(terminal.fd, F_SETFL, O_NONBLOCK) != -1, "cannot configure PTY");
     while (!strstr(terminal.output, "Ready"))
         CHECK(drain(&terminal, 0.1), "terminal failed to become ready");
+    if (invalid_input) {
+        CHECK(keys(&terminal, "\007C1\r"), "invalid UTF-8 navigation failed");
+        CHECK(keys(&terminal, "\033OQ"), "invalid UTF-8 F2 failed");
+        CHECK(keys(&terminal, "\r\023"), "invalid UTF-8 preservation save failed");
+        char detail[256];
+        Sheet *preserved = sheet_load_csv(path, 1, 3, detail, sizeof detail);
+        bool unchanged = preserved && strcmp(sheet_raw(preserved, 0, 2), "valid-prefix\xff-tail") == 0;
+        sheet_destroy(preserved);
+        CHECK(unchanged, "F2 silently truncated malformed UTF-8 text");
+    }
     CHECK(keys(&terminal, "\007"), "go-to prompt failed");
     CHECK(keys(&terminal, "A1\r"), "go-to failed");
     CHECK(keys(&terminal, "7\r"), "numeric edit failed");
@@ -115,9 +132,12 @@ int main(int argc, char **argv)
     CHECK(keys(&terminal, "上海\r"), "UTF-8 edit failed");
     CHECK(keys(&terminal, "bad replacement"), "cancel edit start failed");
     CHECK(keys(&terminal, "\003"), "cancel edit failed");
+    CHECK(keys(&terminal, "\t\xf0\x9f\x99\x82\xf0\x9f\x99\x82\177\r"), "supplementary Unicode edit failed");
     CHECK(keys(&terminal, "\023"), "save prompt failed");
-    CHECK(keys(&terminal, path), "save path failed");
-    CHECK(keys(&terminal, "\r"), "save failed");
+    if (!invalid_input) {
+        CHECK(keys(&terminal, path), "save path failed");
+        CHECK(keys(&terminal, "\r"), "save failed");
+    }
     /* Exit can close the PTY before drain returns, so collect status separately. */
     (void)keys(&terminal, "\021");
     while (now() < terminal.deadline) {
@@ -138,6 +158,7 @@ int main(int argc, char **argv)
     CHECK(strcmp(sheet_raw(sheet, 0, 1), "=A1*2") == 0, "B1 formula mismatch");
     CHECK(b.kind == VALUE_NUMBER && b.number == 14, "B1 calculation mismatch");
     CHECK(c.kind == VALUE_TEXT && strcmp(c.text, "上海") == 0, "C1 UTF-8 or cancellation mismatch");
+    CHECK(strcmp(sheet_raw(sheet, 0, 3), "\xf0\x9f\x99\x82") == 0, "supplementary Unicode backspace mismatch");
 cleanup:
     if (terminal.pid > 0 && !reaped) {
         kill(terminal.pid, SIGKILL);

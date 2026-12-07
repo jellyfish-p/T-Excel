@@ -1,6 +1,7 @@
 #include "ui_internal.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include <wctype.h>
 
 typedef struct {
@@ -20,20 +21,21 @@ static bool encode(const UiRune *wide, char *output, size_t capacity) {
     if (used >= capacity) return false;
     output[used] = 0; return true;
 }
-static void initialize(EditBuffer *edit, const char *initial, UiRune first, bool replace) {
+static bool initialize(EditBuffer *edit, const char *initial, UiRune first, bool replace) {
     if (!replace) {
         while (*initial && edit->length < TEXCEL_MAX_INPUT) {
             UiRune rune; size_t count = ui_decode(initial, &rune);
-            if (!count) break;
+            if (!count) return false;
             edit->text[edit->length++] = rune; initial += count;
         }
     } else if (ui_printable(first)) {
         edit->text[0] = first; edit->length = 1;
     }
     edit->text[edit->length] = 0; edit->cursor = edit->length;
+    return true;
 }
 static int character_width(UiRune character) {
-    int width = ui_width(character); return width > 0 ? width : 0;
+    int width = ui_width(character); return width < 0 ? 1 : width;
 }
 
 /* Shift the left edge by whole characters until the cursor fits. The display
@@ -130,7 +132,12 @@ static void special_key(UI *u, EditBuffer *edit, UiRune key) {
 bool ui_edit(UI *u, const char *label, const char *initial, UiRune first, bool replace,
              char *output, size_t capacity) {
     EditBuffer edit = {0};
-    initialize(&edit, initial, first, replace);
+    if (!initialize(&edit, initial, first, replace)) {
+        snprintf(u->message, sizeof u->message,
+                 "Invalid UTF-8: existing bytes preserved. Type to replace this cell.");
+        beep();
+        return false;
+    }
     for (;;) {
         draw_editor(u, &edit, label);
         UiRune key;

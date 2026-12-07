@@ -276,10 +276,17 @@ static bool dispatch(UI *u, int type, UiRune key) {
 int ui_run(Sheet **sheet, const char *initial_path) {
     if (!sheet || !*sheet)
         return 1;
-    setlocale(LC_CTYPE, "");
+    if (!ui_initialize_text()) {
+        fputs("A UTF-8 locale is required for the terminal UI. Set LC_CTYPE to a UTF-8 locale.\n", stderr);
+        return 1;
+    }
     UI u = {0};
     u.sheet = sheet;
     if (initial_path) {
+        if (strlen(initial_path) >= sizeof u.path) {
+            fputs("The file path exceeds the terminal editor's 4096-byte limit.\n", stderr);
+            return 1;
+        }
         snprintf(u.path, sizeof u.path, "%s", initial_path);
     } else {
         size_t rows, cols;

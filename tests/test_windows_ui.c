@@ -18,9 +18,14 @@ typedef struct {
 
 static void drain(Terminal *t) {
     DWORD available = 0, count = 0;
-    while (PeekNamedPipe(t->output, NULL, 0, NULL, &available, NULL) && available) {
+    /* Keep polling bounded even if a broken child continuously writes. The
+     * enclosing wait must remain able to observe its deadline and kill it. */
+    ULONGLONG until = GetTickCount64() + 100;
+    while (GetTickCount64() < until &&
+           PeekNamedPipe(t->output, NULL, 0, NULL, &available, NULL) && available) {
         char chunk[4096];
-        if (!ReadFile(t->output, chunk, sizeof chunk, &count, NULL) || !count) break;
+        DWORD amount = available < sizeof chunk ? available : (DWORD)sizeof chunk;
+        if (!ReadFile(t->output, chunk, amount, &count, NULL) || !count) break;
         if (t->used + count >= sizeof t->captured) t->used = 0;
         memcpy(t->captured + t->used, chunk, count);
         t->used += count;
@@ -67,7 +72,8 @@ int wmain(int argc, wchar_t **argv) {
     const char *failure = NULL;
 #define CHECK(test, message) do { if (!(test)) { failure = (message); goto done; } } while (0)
     CHECK(argc == 2, "Expected texcel.exe path");
-    CHECK(GetTempPathW(MAX_PATH, folder), "Cannot find temporary directory");
+    DWORD folder_length = GetTempPathW(MAX_PATH, folder);
+    CHECK(folder_length && folder_length < MAX_PATH, "Temporary directory path exceeds test buffer");
     CHECK(GetTempFileNameW(folder, L"\x8868\x683c", 0, path), "Cannot create Unicode test path");
     CHECK(DeleteFileW(path), "Cannot prepare first-save path");
     CHECK(WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8_path, sizeof utf8_path, NULL, NULL), "Path encoding");
@@ -137,15 +143,19 @@ done:
         code = 1;
     }
     if (t.process.hProcess) { WaitForSingleObject(t.process.hProcess, 2000); drain(&t); }
+    /* Windows 10 and pre-24H2 Windows 11 can block in ClosePseudoConsole while
+     * ConPTY has unwritten output. This host reads on this same thread, so
+     * close the output pipe first instead of leaving it open and undrained.
+     * See Microsoft's ClosePseudoConsole shutdown contract. */
+    if (t.output) { CloseHandle(t.output); t.output = NULL; }
+    if (t.input) { CloseHandle(t.input); t.input = NULL; }
+    if (input_read) { CloseHandle(input_read); input_read = NULL; }
+    if (output_write) { CloseHandle(output_write); output_write = NULL; }
     if (t.console) ClosePseudoConsole(t.console);
     if (attributes_initialized) DeleteProcThreadAttributeList(startup.lpAttributeList);
     free(startup.lpAttributeList);
     if (t.process.hThread) CloseHandle(t.process.hThread);
     if (t.process.hProcess) CloseHandle(t.process.hProcess);
-    if (t.input) CloseHandle(t.input);
-    if (t.output) CloseHandle(t.output);
-    if (input_read) CloseHandle(input_read);
-    if (output_write) CloseHandle(output_write);
     if (*path) DeleteFileW(path);
     if (!failure) puts("Windows TUI: Unicode, formulas, cancel, UTF-8 paths, overwrite, resize and quit passed");
     return (int)code;
