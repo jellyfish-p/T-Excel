@@ -1,0 +1,7 @@
+/build*/
+/dist/
+/test-results/
+/.cache/
+/.DS_Store
+/compile_commands.json
+*.tmp.*

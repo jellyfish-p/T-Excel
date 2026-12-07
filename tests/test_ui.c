@@ -1,0 +1,153 @@
+#define _XOPEN_SOURCE 700
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
+#include "texcel/io.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/select.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <util.h>
+#else
+#include <pty.h>
+#endif
+
+/* Exercise the real terminal process; every wait shares a hard deadline. */
+typedef struct {
+    int fd;
+    pid_t pid;
+    double deadline;
+    char output[32768];
+    size_t used;
+} Terminal;
+static double now(void)
+{
+    struct timespec time;
+    if (clock_gettime(CLOCK_MONOTONIC, &time) != 0) return 1e30;
+    return (double)time.tv_sec + (double)time.tv_nsec / 1e9;
+}
+static bool drain(Terminal *terminal, double seconds)
+{
+    double end = now() + seconds;
+    if (end > terminal->deadline) end = terminal->deadline;
+    while (now() < end) {
+        double remaining = end - now();
+        if (remaining <= 0) break;
+        struct timeval timeout = {(long)remaining, (long)((remaining - (long)remaining) * 1e6)};
+        fd_set readers;
+        FD_ZERO(&readers);
+        FD_SET(terminal->fd, &readers);
+        int ready = select(terminal->fd + 1, &readers, NULL, NULL, &timeout);
+        if (ready < 0) { if (errno == EINTR) continue; return false; }
+        if (!ready) break;
+        char buffer[4096];
+        ssize_t count = read(terminal->fd, buffer, sizeof buffer);
+        if (count < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+        if (count <= 0) return false;
+        size_t length = (size_t)count;
+        if (terminal->used + length >= sizeof terminal->output) {
+            size_t keep = sizeof terminal->output / 2;
+            memmove(terminal->output, terminal->output + terminal->used - keep, keep);
+            terminal->used = keep;
+        }
+        memcpy(terminal->output + terminal->used, buffer, length);
+        terminal->used += length;
+        terminal->output[terminal->used] = '\0';
+    }
+    return now() < terminal->deadline;
+}
+static bool keys(Terminal *terminal, const char *text)
+{
+    size_t left = strlen(text);
+    while (left && now() < terminal->deadline) {
+        ssize_t count = write(terminal->fd, text, left);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        text += count;
+        left -= (size_t)count;
+    }
+    return !left && drain(terminal, 0.12);
+}
+int main(int argc, char **argv)
+{
+    Terminal terminal = {.fd = -1, .pid = -1, .deadline = now() + 12};
+    char directory[] = "/tmp/texcel-ui-XXXXXX", path[256] = "";
+    const char *failure = NULL;
+    Sheet *sheet = NULL;
+    int status = 0;
+    bool reaped = false;
+#define CHECK(condition, message) do { if (!(condition)) { failure = (message); goto cleanup; } } while (0)
+    CHECK(argc == 2, "expected executable path");
+    CHECK(mkdtemp(directory), "cannot create temporary directory");
+    snprintf(path, sizeof path, "%s/book.csv", directory);
+    struct winsize size = {.ws_row = 32, .ws_col = 120};
+    terminal.pid = forkpty(&terminal.fd, NULL, NULL, &size);
+    CHECK(terminal.pid >= 0, "forkpty failed");
+    if (terminal.pid == 0) {
+        setenv("TERM", "xterm-256color", 1);
+#ifdef __APPLE__
+        setenv("LC_ALL", "en_US.UTF-8", 1);
+#else
+        setenv("LC_ALL", "C.UTF-8", 1);
+#endif
+        execl(argv[1], argv[1], "--empty", (char *)NULL);
+        _exit(127);
+    }
+    CHECK(fcntl(terminal.fd, F_SETFL, O_NONBLOCK) != -1, "cannot configure PTY");
+    while (!strstr(terminal.output, "Ready"))
+        CHECK(drain(&terminal, 0.1), "terminal failed to become ready");
+    CHECK(keys(&terminal, "\007"), "go-to prompt failed");
+    CHECK(keys(&terminal, "A1\r"), "go-to failed");
+    CHECK(keys(&terminal, "7\r"), "numeric edit failed");
+    CHECK(keys(&terminal, "\t"), "B1 navigation failed");
+    CHECK(keys(&terminal, "=A1*2\r"), "formula edit failed");
+    CHECK(keys(&terminal, "\t"), "C1 navigation failed");
+    CHECK(keys(&terminal, "上海\r"), "UTF-8 edit failed");
+    CHECK(keys(&terminal, "bad replacement"), "cancel edit start failed");
+    CHECK(keys(&terminal, "\003"), "cancel edit failed");
+    CHECK(keys(&terminal, "\023"), "save prompt failed");
+    CHECK(keys(&terminal, path), "save path failed");
+    CHECK(keys(&terminal, "\r"), "save failed");
+    /* Exit can close the PTY before drain returns, so collect status separately. */
+    (void)keys(&terminal, "\021");
+    while (now() < terminal.deadline) {
+        pid_t result = waitpid(terminal.pid, &status, WNOHANG);
+        if (result == terminal.pid) { reaped = true; break; }
+        CHECK(result >= 0 || errno == EINTR, "waitpid failed");
+        (void)drain(&terminal, 0.05);
+    }
+    CHECK(reaped, "UI process timed out");
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "UI process failed");
+    CHECK(!strstr(terminal.output, "ERROR: AddressSanitizer") &&
+          !strstr(terminal.output, "runtime error:"), "sanitizer reported an error");
+    char detail[256];
+    sheet = sheet_load_csv(path, 1, 3, detail, sizeof detail);
+    CHECK(sheet, "saved CSV cannot be loaded");
+    Value a = sheet_value(sheet, 0, 0), b = sheet_value(sheet, 0, 1), c = sheet_value(sheet, 0, 2);
+    CHECK(a.kind == VALUE_NUMBER && a.number == 7, "A1 numeric content mismatch");
+    CHECK(strcmp(sheet_raw(sheet, 0, 1), "=A1*2") == 0, "B1 formula mismatch");
+    CHECK(b.kind == VALUE_NUMBER && b.number == 14, "B1 calculation mismatch");
+    CHECK(c.kind == VALUE_TEXT && strcmp(c.text, "上海") == 0, "C1 UTF-8 or cancellation mismatch");
+cleanup:
+    if (terminal.pid > 0 && !reaped) {
+        kill(terminal.pid, SIGKILL);
+        while (waitpid(terminal.pid, &status, 0) < 0 && errno == EINTR) {}
+    }
+    if (terminal.fd >= 0) close(terminal.fd);
+    sheet_destroy(sheet);
+    if (*path) unlink(path);
+    rmdir(directory);
+    if (failure) { fprintf(stderr, "UI test: %s\n", failure); return 1; }
+    puts("UI integration test passed");
+    return 0;
+}
