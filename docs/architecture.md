@@ -32,16 +32,23 @@ CSV 解析以固定大小字段缓冲逐字节处理。四种状态分别表示�
 
 加载先完整解析一遍，检查字段长度、行列尺寸及矩形单元格总数；再分配满足 `min_rows` / `min_cols` 的新工作表，回到文件起点并批量写入。两遍都使用同一个有界解析器，第二遍仍校验语法和写入结果。任一失败都销毁新表并返回错误，调用方原工作表保持可用。空文件创建至少 1×1 的表，或调用方指定的更大最小尺寸。
 
-保存只遍历已用区域，对含逗号、双引号或换行的字段加引号，并将双引号写为两个双引号。原始保存读取 `sheet_raw`；值导出读取 `sheet_value`，不保留公式。目标路径旁独占创建唯一临时文件；写入和关闭成功后才替换目标。`src/platform/platform.c` 以 `_WIN32` 条件编译选择 Windows 的 `CreateFileW(CREATE_NEW)` / `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` 或 UNIX 的 `mkstemp` / `rename`。所有上层路径均为 UTF-8；Windows 在 OS 边界转换为 UTF-16，并使用 `_wfopen`、`DeleteFileW` 等宽字符入口。失败清理临时文件，不主动删除旧目标。这里保证单次替换的原子性，没有通过 `fsync` 提供崩溃或断电后的持久性保证，也不提供并发编辑合并。
+保存只遍历已用区域，对含逗号、双引号或换行的字段加引号，并将双引号写为两个双引号。原始保存读取 `sheet_raw`；值导出读取 `sheet_value`，不保留公式。目标路径旁独占创建唯一临时文件；写入和关闭成功后才替换目标。`src/platform/platform.c` 以 `_WIN32` 条件编译选择 Windows 的 `CreateFileW(CREATE_NEW)` / `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` 或 UNIX 的 `mkstemp` / `rename`。Windows 文件路径规范化为绝对路径，超长时增加扩展长度前缀（含 UNC）；临时文件使用同目录短名称，避免目标名接近长度上限时追加后缀失败。所有上层路径均为 UTF-8；Windows 在 OS 边界转换为 UTF-16，并使用 `_wfopen`、`DeleteFileW` 等宽字符入口。失败清理临时文件，不主动删除旧目标。这里保证单次替换的原子性，没有通过 `fsync` 提供崩溃或断电后的持久性保证，也不提供并发编辑合并。
 
 ## 终端界面
 
-UI 只处理导航、编辑、显示和文件命令，计算逻辑留在核心。`terminal.h` 在 Windows 选择 `terminal_win32.c`，在 UNIX 选择 ncursesw。Windows 使用 `ReadConsoleInputW` 读取 Unicode 键盘、鼠标和窗口事件，通过 `WriteConsoleW` 与 Windows 支持的 VT 序列输出 256 色画面；退出时恢复控制台模式、光标与代码页。Windows 不链接 ncurses。
+UI 只处理导航、编辑、显示和文件命令，计算逻辑留在核心。`terminal.h` 在 Windows 选择 `terminal_win32.c`，在 UNIX 选择 ncursesw。Windows 使用 `ReadConsoleInputW` 读取 Unicode 键盘、鼠标和窗口事件，通过 `WriteConsoleW` 与 Windows 支持的 VT 序列输出 256 色画面；退出时恢复控制台模式、光标与代码页。Windows 不链接 ncurses。命令行入口使用 `wmain` 接收 Unicode 参数，并在恢复原控制台代码页前刷新 stdout/stderr。
 
-编辑器内部以 Unicode 标量存储，UTF-16 代理项在 Windows 输入边界合并。`text.c` 在 Windows 使用显式 `CP_UTF8` 的 `MultiByteToWideChar` / `WideCharToMultiByte`，在 UNIX 使用 UTF-8 locale。渲染按显示列宽裁剪，并保留双宽字符。字符宽度参考 Windows NLS 分类与宽字符范围；组合 emoji 等完整字素簇编辑不在当前实现范围。终端初始化与恢复集中在 `ui_run`；退出、打开和保存均通过工作表 API 操作。未保存状态由 UI 维护，保存成功才清除。
+编辑器内部以 Unicode 标量存储，UTF-16 代理项在 Windows 输入边界合并。`text.c` 使用跨平台纯 C 严格 UTF-8 编解码，拒绝过长编码、孤立续字节、代理项和截断序列，显示列宽仍由各 OS 实现。UNIX 启动选择 UTF-8 `LC_CTYPE`，不改变公式使用的 `LC_NUMERIC`。已有非法 UTF-8 内容的 F2 编辑会被拒绝，保留原字节并防止静默截断；直接输入仍可替换内容。渲染按显示列宽裁剪，并保留双宽字符。字符宽度参考 Windows NLS 分类与宽字符范围；组合 emoji 等完整字素簇编辑不在当前实现范围。终端初始化与恢复集中在 `ui_run`；退出、打开和保存均通过工作表 API 操作。未保存状态由 UI 维护，保存成功才清除。
 
 该布局借鉴 Excel 的表头、网格、公式栏与状态栏，但没有 Excel 工作簿格式支持。多工作表、持久化样式、复制填充时的相对引用调整和撤销均不在当前范围。
 
 ## 验证
 
 CTest 的 `basics` 检查地址和值，`formula` 检查语法、优先级、函数、随机输入及错误，`engine` 检查依赖、循环、批处理、3000 级长链和随机编辑后的增量／全量结果一致性，`io` 检查 UTF-8、CSV 转义、公式往返、空文件及失败路径。两个 CLI 测试覆盖命令行计算和示例文件检查；`terminal_ui` 通过纯 C 的 `forkpty` 启动真实程序，验证中文、公式、取消编辑、保存与退出，并设定超时和清理流程。核心测试基于 `assert`，CMake 在 Release 下也显式保留断言。GitHub Actions CI 已关闭且工作流配置已移除，CMake/CTest、ASan/UBSan 和 headless 构建仍可手动执行；Windows 的 `windows_terminal_ui` 则用 `CreatePseudoConsole` 启动实际原生程序，验证中文与补充平面字符、编辑取消、Unicode 文件名、覆盖保存、窗口尺寸变化和退出。终端颜色与字体最终取决于用户的终端。
+## 构建与验证边界
+
+`cmake/CompilerOptions.cmake` 按命令行前端区分 MSVC/clang-cl 与 GNU 风格编译器，MSVC 风格使用 `/W4`、`/utf-8`、可选 `/WX`，并通过 `_CRT_SECURE_NO_WARNINGS` 处理有边界检查的标准 CRT 调用。MSVC 尚未实测。`TEXCEL_SANITIZERS` 面向 macOS/Linux GCC/Clang 的 ASan+UBSan 组合，并检查编译链接能力；原生 Windows 请求 ON 会明确失败。
+
+CTest 预期 UNIX UI 为 9 项、Windows UI 为 8 项、headless 为 7 项。`text` 独立检查严格 UTF-8 编解码且不依赖 curses；UNIX `terminal_invalid_utf8` 检查编辑保护。`scripts/check-windows.ps1` 是手动验证入口，记录 UI/headless 的命令、退出码、工具链和日志；尚未在 Windows 实机运行。当前证据与待复验项见 [Windows 验证说明](windows-testing.md)。
+
+GitHub Actions CI 保持关闭。仓库不维护逐文件静态哈希清单，源码包 SHA-256 随打包生成；CMake 安装仅包含可执行文件，不生成启动脚本。

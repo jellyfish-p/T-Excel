@@ -8,7 +8,7 @@ T-Excel 是用 C17 编写的终端电子表格。界面采用 Excel 风格布局
 
 GitHub Actions CI 已关闭，工作流配置已移除；仍可手动执行以下构建和测试命令。
 
-需要 C17 编译器和 CMake。Windows 原生构建不需要 ncurses、MSYS2 运行时或 WSL；当前实测工具链为 MinGW-w64 GCC 16.2.0。macOS/Linux 交互界面需要宽字符 ncurses 开发库。Debian/Ubuntu 可运行 `sudo apt install build-essential cmake libncurses-dev`；macOS 安装 Xcode Command Line Tools 后运行 `brew install cmake ncurses`，CMake 会优先查找 Homebrew 的 ncursesw。终端应使用 UTF-8 locale。
+需要 C17 编译器和 CMake。Windows 原生构建不需要 ncurses、MSYS2 运行时或 WSL；Windows 上次提交记录的实测工具链为 MinGW-w64 GCC 16.2.0；本轮修改仍需 Windows 实机复验，MSVC 尚未实测。macOS/Linux 交互界面需要宽字符 ncurses 开发库。Debian/Ubuntu 可运行 `sudo apt install build-essential cmake libncurses-dev`；macOS 安装 Xcode Command Line Tools 后运行 `brew install cmake ncurses`，CMake 会优先查找 Homebrew 的 ncursesw。终端应使用 UTF-8 locale。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
@@ -30,7 +30,9 @@ ctest --test-dir build-win --output-on-failure
 .\build-win\texcel.exe --demo
 ```
 
-Windows 程序也会自行启用 UTF-8 控制台代码页，并通过 Unicode API 转换文本与文件名；不依赖系统默认 ANSI 区域设置。预构建目录 `dist` 中的 `start.cmd` 和 `start.ps1` 已设置终端 UTF-8，后者在退出时恢复 PowerShell 的原编码。建议窗口至少 120×32。
+Windows 程序自行启用 UTF-8 控制台代码页，并在 OS 边界转换 Unicode 文本与文件名，退出前刷新输出再恢复代码页。构建后运行 `.\build-win\texcel.exe --demo`，建议窗口至少 120×32；仓库没有预构建程序或启动脚本。
+
+MinGW 已加入 PATH 后可运行 `powershell -ExecutionPolicy Bypass -File .\scripts\check-windows.ps1 -Generator "MinGW Makefiles"`。MSVC 可在 Visual Studio 开发者 PowerShell 中运行同一脚本并省略生成器，或指定已安装的 Visual Studio 生成器。脚本分别构建 UI/headless，将命令、退出码、工具链、日志和 UTF-8 报告写入 `test-results/windows-check/`，尚未在 Windows 实机执行；详见 [Windows 验证说明](docs/windows-testing.md)。
 
 不需要终端 UI 时，可构建命令行计算与测试：
 
@@ -40,7 +42,7 @@ cmake --build build-headless --parallel
 ctest --test-dir build-headless --output-on-failure
 ```
 
-GCC/Clang 下可用 `-DTEXCEL_SANITIZERS=ON` 开启 AddressSanitizer 和 UndefinedBehaviorSanitizer，`-DTEXCEL_WARNINGS_AS_ERRORS=ON` 将编译警告视为错误。CTest 包含四组核心测试、两个命令行测试，以及启用 UI 时的纯 C 伪终端集成测试（Windows 为 ConPTY，UNIX 为 forkpty），共七组；Release 构建也保留测试断言。
+macOS/Linux GCC/Clang 可用 `-DTEXCEL_SANITIZERS=ON` 开启并检查 ASan+UBSan 运行库；原生 Windows 请求 ON 会明确配置失败。`-DTEXCEL_WARNINGS_AS_ERRORS=ON` 将警告视为错误。`cmake/CompilerOptions.cmake` 区分 GNU 风格编译器与 MSVC/clang-cl，后者使用 `/utf-8` 并统一处理安全 CRT 弃用提示；这些配置不代表 MSVC 已通过实测。CTest 预期 UNIX UI 构建 9 项、Windows UI 构建 8 项、headless 构建 7 项；独立 `text` 测试不依赖 curses，Release 也保留测试断言。
 
 ## 使用
 
@@ -73,6 +75,8 @@ GCC/Clang 下可用 `-DTEXCEL_SANITIZERS=ON` 开启 AddressSanitizer 和 Undefin
 有未保存修改时，打开其他文件和退出会询问是否丢弃；输入 `y` 确认。支持终端鼠标单击选中单元格，实际可用性取决于终端。CSV 保存失败会保留修改标记，加载失败会保留原工作表。
 
 ## 单元格与公式
+
+文本使用跨平台纯 C 严格 UTF-8 编解码，显示列宽仍由 OS 处理。UNIX UI 启动选择 UTF-8 `LC_CTYPE`，不改变公式使用的 `LC_NUMERIC`。已有内容含非法 UTF-8 时，F2 拒绝编辑并保留原字节，避免静默截断；可直接输入替换内容。
 
 普通输入保存为文本或数值；以 `=` 开头的输入解析为公式。前置单引号强制保存为文本，例如 `'=SUM(1,2)`。引用使用 A1 形式，允许 `$A$1` 等锚定写法；当前没有复制填充操作，因此 `$` 不涉及复制时的引用位移。
 

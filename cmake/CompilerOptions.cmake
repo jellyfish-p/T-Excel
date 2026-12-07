@@ -1,0 +1,47 @@
+# Match the compiler's command-line dialect: clang-cl identifies as Clang but
+# accepts the MSVC option family. Keep project options scoped to our targets.
+add_library(texcel_options INTERFACE)
+set(TEXCEL_MSVC_FRONTEND OFF)
+if(MSVC OR CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(TEXCEL_MSVC_FRONTEND ON)
+    target_compile_options(texcel_options INTERFACE /W4 /utf-8)
+    # These APIs are intentionally bounded at their call sites; keep the same
+    # standard-C source on UNIX instead of replacing it with MSVC-only *_s APIs.
+    target_compile_definitions(texcel_options INTERFACE _CRT_SECURE_NO_WARNINGS)
+    if(TEXCEL_WARNINGS_AS_ERRORS)
+        target_compile_options(texcel_options INTERFACE /WX)
+    endif()
+elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(texcel_options INTERFACE -Wall -Wextra -Wpedantic)
+    if(TEXCEL_WARNINGS_AS_ERRORS)
+        target_compile_options(texcel_options INTERFACE -Werror)
+    endif()
+endif()
+
+if(TEXCEL_SANITIZERS)
+    # This switch promises both runtimes. Native Windows toolchains do not
+    # consistently provide that pair; an ineffective ON flag must not succeed.
+    if(WIN32 OR TEXCEL_MSVC_FRONTEND OR NOT CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "TEXCEL_SANITIZERS requires GCC/Clang with ASan+UBSan on macOS/Linux. Use OFF for native Windows.")
+    endif()
+    include(CMakePushCheckState)
+    include(CheckCSourceCompiles)
+    cmake_push_check_state(RESET)
+    set(CMAKE_REQUIRED_FLAGS "-fsanitize=address,undefined -fno-omit-frame-pointer")
+    set(CMAKE_REQUIRED_LINK_OPTIONS "-fsanitize=address,undefined")
+    check_c_source_compiles("int main(void) { return 0; }" TEXCEL_HAS_SANITIZER_RUNTIMES)
+    cmake_pop_check_state()
+    if(NOT TEXCEL_HAS_SANITIZER_RUNTIMES)
+        message(FATAL_ERROR "The selected compiler cannot compile and link both sanitizer runtimes.")
+    endif()
+    target_compile_options(texcel_options INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(texcel_options INTERFACE -fsanitize=address,undefined)
+endif()
+
+function(texcel_enable_test_assertions target)
+    if(TEXCEL_MSVC_FRONTEND)
+        target_compile_options(${target} PRIVATE /UNDEBUG)
+    elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE -UNDEBUG)
+    endif()
+endfunction()
