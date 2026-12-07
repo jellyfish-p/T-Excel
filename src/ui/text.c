@@ -58,7 +58,7 @@ int ui_width(UiRune rune) {
 size_t ui_decode(const char *text, UiRune *rune) {
     mbstate_t state = {0}; wchar_t wide;
     size_t available = 0;
-    while (available < MB_CUR_MAX && text[available]) ++available;
+    while (available < (size_t)MB_CUR_MAX && text[available]) ++available;
     size_t count = mbrtowc(&wide, text, available ? available : 1, &state);
     if (count == (size_t)-1 || count == (size_t)-2) return 0;
     *rune = (UiRune)wide;
