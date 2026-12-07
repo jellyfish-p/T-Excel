@@ -192,6 +192,8 @@ static bool run_editor(UI *u, EditTarget target, const char *label, const char *
         if (type == ERR)
             continue;
         if (type != KEY_CODE_YES && (key == 27 || key == 3)) {
+            if (target == EDIT_FORMULA)
+                snprintf(u->message, sizeof u->message, "Edit cancelled.");
             curs_set(0);
             return false;
         }

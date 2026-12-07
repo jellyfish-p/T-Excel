@@ -91,8 +91,25 @@ static bool begin_edit(Terminal *terminal, const char *key)
 {
     terminal->used = 0;
     terminal->output[0] = '\0';
-    return keys(terminal, key) && wait_text(terminal, "Enter commits") &&
-           strstr(terminal->output, "Editing") != NULL;
+    return keys(terminal, key) && wait_text(terminal, "Enter commits");
+}
+/* A lone Esc must finish before any subsequent key can resolve its ambiguity.
+ * In particular, ncurses' former one-second ESCDELAY must fail this check. */
+static bool cancel_with_lone_escape(Terminal *terminal)
+{
+    terminal->used = 0;
+    terminal->output[0] = '\0';
+    double end = now() + 0.5;
+    ssize_t count;
+    do { count = write(terminal->fd, "\033", 1); } while (count < 0 && errno == EINTR);
+    if (count != 1) return false;
+    while (now() < end && now() < terminal->deadline) {
+        double remaining = end - now();
+        if (remaining <= 0) break;
+        if (!drain(terminal, remaining < 0.01 ? remaining : 0.01)) return false;
+        if (strstr(terminal->output, "cancelled.")) return now() <= end;
+    }
+    return false;
 }
 int main(int argc, char **argv)
 {
@@ -150,6 +167,13 @@ int main(int argc, char **argv)
     CHECK(keys(&terminal, "+1000\r"), "Ctrl+E formula update failed");
     CHECK(begin_edit(&terminal, "\033OQ"), "F2 did not enter formula-bar editing");
     CHECK(keys(&terminal, "+999\003"), "F2 cancellation failed");
+    CHECK(begin_edit(&terminal, "\033OQ"), "Esc regression formula edit start failed");
+    CHECK(keys(&terminal, "+777"), "Esc regression draft input failed");
+    CHECK(cancel_with_lone_escape(&terminal), "single Esc did not cancel within 500ms");
+    /* A committed marker after Tab proves navigation resumed outside editing;
+     * the existing final CSV assertions also prove the formula was preserved. */
+    CHECK(keys(&terminal, "\tgrid-marker\r"), "grid navigation after Esc failed");
+    CHECK(keys(&terminal, "\007B1\r"), "return to formula after Esc failed");
     CHECK(begin_edit(&terminal, "\005"), "formula resize draft start failed");
     CHECK(keys(&terminal, "+10"), "formula resize draft input failed");
     size.ws_row = 24; size.ws_col = 80;

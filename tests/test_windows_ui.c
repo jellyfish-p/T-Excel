@@ -108,6 +108,11 @@ int wmain(int argc, wchar_t **argv) {
     CHECK(keys(&t, "+1000\r") && wait_text(&t, "1014"), "Existing formula update and recalculation");
     CHECK(keys(&t, "\x1bOQ") && wait_text(&t, "Enter commits"), "F2 formula-bar edit");
     CHECK(keys(&t, "+999\003") && wait_text(&t, "1014"), "F2 cancellation preserves formula");
+    CHECK(keys(&t, "\x1bOQ") && wait_text(&t, "Enter commits"), "Esc regression formula edit start");
+    CHECK(keys(&t, "+777") && wait_text(&t, "=A1*2+1000+777"), "Esc regression formula draft");
+    CHECK(keys(&t, "\x1b") && wait_text(&t, "Edit cancelled."), "Single Esc cancels formula editing");
+    CHECK(keys(&t, "\tgrid-marker\r") && wait_text(&t, "Cell updated"), "Grid navigation after Esc");
+    CHECK(keys(&t, "\007B1\r") && wait_text(&t, "=A1*2+1000"), "Return to preserved formula after Esc");
     CHECK(keys(&t, "\005") && wait_text(&t, "Enter commits"), "Formula resize draft start");
     CHECK(keys(&t, "+10") && wait_text(&t, "=A1*2+1000+10"), "Formula resize draft input");
     t.used = 0; t.captured[0] = 0;

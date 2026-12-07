@@ -139,6 +139,11 @@ static bool setup(UI *u) {
     raw();
     noecho();
     keypad(stdscr, TRUE);
+#ifdef NCURSES_VERSION
+    /* Esc also prefixes function-key sequences. Keep that decoding window
+     * short so a lone Esc returns from the formula bar without a long pause. */
+    set_escdelay(50);
+#endif
     timeout(100);
     curs_set(0);
     palette(u);
