@@ -62,7 +62,7 @@ macOS/Linux GCC/Clang 可用 `-DTEXCEL_SANITIZERS=ON` 开启并检查 ASan+UBSan
 | 操作 | 快捷键 |
 | --- | --- |
 | 移动 | 方向键；Tab 向右并在行末换行；Shift+Tab 向左；Enter 向下 |
-| 编辑已有内容 | F2；Enter 提交，Esc 取消 |
+| 编辑已有内容 | F2、Ctrl+E，或点击顶部 fx 行的标签／输入区域 |
 | 替换当前内容 | 直接输入可打印字符 |
 | 清空当前单元格 | Delete |
 | 保存原始公式 CSV / 打开 CSV | Ctrl+S / Ctrl+O |
@@ -71,6 +71,8 @@ macOS/Linux GCC/Clang 可用 `-DTEXCEL_SANITIZERS=ON` 开启并检查 ASan+UBSan
 | 翻页 | Page Up / Page Down |
 | 跳至当前行首列 / 末列 | Home / End |
 | 退出 | Ctrl+Q / Ctrl+C |
+
+单元格编辑统一在顶部 fx 栏显示输入与光标。选中单元格后使用 F2、Ctrl+E 或点击 fx 行编辑原始内容；直接键入字符会替换内容。编辑中 Enter 提交并保持当前单元格选中，Esc/Ctrl+C 取消。长文本按字符显示列宽横向滚动，底部显示编辑提示；文件路径、确认和跳转提示仍在底部。鼠标操作是否可用取决于终端。
 
 有未保存修改时，打开其他文件和退出会询问是否丢弃；输入 `y` 确认。支持终端鼠标单击选中单元格，实际可用性取决于终端。CSV 保存失败会保留修改标记，加载失败会保留原工作表。
 

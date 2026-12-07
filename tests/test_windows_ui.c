@@ -104,9 +104,24 @@ int wmain(int argc, wchar_t **argv) {
     CHECK(wait_text(&t, "Ready"), "Initial screen");
     CHECK(keys(&t, "7\r") && wait_text(&t, "Cell updated"), "Number input");
     CHECK(keys(&t, "\t=A1*2\r") && wait_text(&t, "14"), "Formula input");
+    CHECK(keys(&t, "\005") && wait_text(&t, "Enter commits") && wait_text(&t, "Editing"), "Ctrl+E formula-bar edit");
+    CHECK(keys(&t, "+1000\r") && wait_text(&t, "1014"), "Existing formula update and recalculation");
+    CHECK(keys(&t, "\x1bOQ") && wait_text(&t, "Enter commits"), "F2 formula-bar edit");
+    CHECK(keys(&t, "+999\003") && wait_text(&t, "1014"), "F2 cancellation preserves formula");
+    CHECK(keys(&t, "\005") && wait_text(&t, "Enter commits"), "Formula resize draft start");
+    CHECK(keys(&t, "+10") && wait_text(&t, "=A1*2+1000+10"), "Formula resize draft input");
+    t.used = 0; t.captured[0] = 0;
+    size.X = 80; size.Y = 24;
+    CHECK(SUCCEEDED(ResizePseudoConsole(t.console, size)), "Resize during formula edit");
+    CHECK(wait_text(&t, "Enter commits"), "Editing survives smaller window");
+    t.used = 0; t.captured[0] = 0;
+    size.X = 120; size.Y = 32;
+    CHECK(SUCCEEDED(ResizePseudoConsole(t.console, size)), "Restore during formula edit");
+    CHECK(wait_text(&t, "Enter commits"), "Editing survives restored window");
+    CHECK(keys(&t, "\r") && wait_text(&t, "1024"), "Resized draft commit and recalculation");
     CHECK(keys(&t, "\t\xe4\xb8\x8a\xe6\xb5\xb7\r") && wait_text(&t, "\xe4\xb8\x8a\xe6\xb5\xb7"), "Unicode input/display");
     CHECK(keys(&t, "cancel\003") && wait_text(&t, "\xe4\xb8\x8a\xe6\xb5\xb7"), "Cancel preserves Unicode");
-    CHECK(keys(&t, "\x1bOQ") && wait_text(&t, "Edit (Enter"), "F2 edit existing Unicode");
+    CHECK(keys(&t, "\x1bOQ") && wait_text(&t, "Enter commits"), "F2 edit existing Unicode");
     CHECK(keys(&t, "append\x1b") && wait_text(&t, "\xe4\xb8\x8a\xe6\xb5\xb7"), "Esc cancel existing Unicode");
     CHECK(keys(&t, "\t\xf0\x9f\x99\x82\xf0\x9f\x99\x82\x7f\r") &&
           wait_text(&t, "\xf0\x9f\x99\x82"), "Supplementary Unicode and backspace");
@@ -115,10 +130,10 @@ int wmain(int argc, wchar_t **argv) {
     /* Wait until all path keys have been processed before submitting. */
     Sleep(100); drain(&t);
     CHECK(keys(&t, "\r") && wait_text(&t, "Saved CSV"), "First save");
-    CHECK(saved(path, "7,=A1*2,\xe4\xb8\x8a\xe6\xb5\xb7,\xf0\x9f\x99\x82\r\n"), "UTF-8 CSV round trip");
-    CHECK(keys(&t, "\007A1\r8\r") && wait_text(&t, "16"), "Recalculation");
+    CHECK(saved(path, "7,=A1*2+1000+10,\xe4\xb8\x8a\xe6\xb5\xb7,\xf0\x9f\x99\x82\r\n"), "UTF-8 CSV and formula-bar round trip");
+    CHECK(keys(&t, "\007A1\r8\r") && wait_text(&t, "1026"), "Recalculation");
     CHECK(keys(&t, "\023") && wait_text(&t, "Saved CSV"), "Overwrite save");
-    CHECK(saved(path, "8,=A1*2,\xe4\xb8\x8a\xe6\xb5\xb7,\xf0\x9f\x99\x82\r\n"), "Overwrite persisted");
+    CHECK(saved(path, "8,=A1*2+1000+10,\xe4\xb8\x8a\xe6\xb5\xb7,\xf0\x9f\x99\x82\r\n"), "Overwrite persisted");
     t.used = 0; t.captured[0] = 0;
     size.X = 47; size.Y = 11;
     CHECK(SUCCEEDED(ResizePseudoConsole(t.console, size)), "Resize small");

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -78,6 +79,21 @@ static bool keys(Terminal *terminal, const char *text)
     }
     return !left && drain(terminal, 0.12);
 }
+static bool wait_text(Terminal *terminal, const char *text)
+{
+    double end = now() + 2;
+    if (end > terminal->deadline) end = terminal->deadline;
+    while (!strstr(terminal->output, text) && now() < end)
+        if (!drain(terminal, 0.05)) return false;
+    return strstr(terminal->output, text) != NULL;
+}
+static bool begin_edit(Terminal *terminal, const char *key)
+{
+    terminal->used = 0;
+    terminal->output[0] = '\0';
+    return keys(terminal, key) && wait_text(terminal, "Enter commits") &&
+           strstr(terminal->output, "Editing") != NULL;
+}
 int main(int argc, char **argv)
 {
     Terminal terminal = {.fd = -1, .pid = -1, .deadline = now() + 12};
@@ -128,6 +144,19 @@ int main(int argc, char **argv)
     CHECK(keys(&terminal, "7\r"), "numeric edit failed");
     CHECK(keys(&terminal, "\t"), "B1 navigation failed");
     CHECK(keys(&terminal, "=A1*2\r"), "formula edit failed");
+    /* Editing an existing formula must retain its text and selection. Resize
+     * while a draft is active, then verify the exact committed formula on disk. */
+    CHECK(begin_edit(&terminal, "\005"), "Ctrl+E did not enter formula-bar editing");
+    CHECK(keys(&terminal, "+1000\r"), "Ctrl+E formula update failed");
+    CHECK(begin_edit(&terminal, "\033OQ"), "F2 did not enter formula-bar editing");
+    CHECK(keys(&terminal, "+999\003"), "F2 cancellation failed");
+    CHECK(begin_edit(&terminal, "\005"), "formula resize draft start failed");
+    CHECK(keys(&terminal, "+10"), "formula resize draft input failed");
+    size.ws_row = 24; size.ws_col = 80;
+    CHECK(ioctl(terminal.fd, TIOCSWINSZ, &size) == 0 && drain(&terminal, 0.15), "resize during edit failed");
+    size.ws_row = 32; size.ws_col = 120;
+    CHECK(ioctl(terminal.fd, TIOCSWINSZ, &size) == 0 && drain(&terminal, 0.15), "restore during edit failed");
+    CHECK(keys(&terminal, "\r"), "resized formula draft commit failed");
     CHECK(keys(&terminal, "\t"), "C1 navigation failed");
     CHECK(keys(&terminal, "上海\r"), "UTF-8 edit failed");
     CHECK(keys(&terminal, "bad replacement"), "cancel edit start failed");
@@ -155,8 +184,8 @@ int main(int argc, char **argv)
     CHECK(sheet, "saved CSV cannot be loaded");
     Value a = sheet_value(sheet, 0, 0), b = sheet_value(sheet, 0, 1), c = sheet_value(sheet, 0, 2);
     CHECK(a.kind == VALUE_NUMBER && a.number == 7, "A1 numeric content mismatch");
-    CHECK(strcmp(sheet_raw(sheet, 0, 1), "=A1*2") == 0, "B1 formula mismatch");
-    CHECK(b.kind == VALUE_NUMBER && b.number == 14, "B1 calculation mismatch");
+    CHECK(strcmp(sheet_raw(sheet, 0, 1), "=A1*2+1000+10") == 0, "B1 formula edit/cancel/resize mismatch");
+    CHECK(b.kind == VALUE_NUMBER && b.number == 1024, "B1 edited formula calculation mismatch");
     CHECK(c.kind == VALUE_TEXT && strcmp(c.text, "上海") == 0, "C1 UTF-8 or cancellation mismatch");
     CHECK(strcmp(sheet_raw(sheet, 0, 3), "\xf0\x9f\x99\x82") == 0, "supplementary Unicode backspace mismatch");
 cleanup:

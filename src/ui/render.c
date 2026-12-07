@@ -22,6 +22,31 @@ static void bar(UI *u, int y, int pair) {
     attrset(u->colors ? COLOR_PAIR(pair) : A_NORMAL);
     mvhline(y, 0, ' ', COLS);
 }
+
+/* Share geometry between display, editing and mouse hit testing. Leave one
+ * column for the insertion cursor; tiny terminals still retain the draft. */
+UiInputArea ui_formula_area(void) {
+    UiInputArea area = {LINES > UI_FORMULA_ROW ? UI_FORMULA_ROW : 0,
+                        COLS > UI_FORMULA_TEXT_COL + 1 ? UI_FORMULA_TEXT_COL : 0, 1};
+    if (COLS - area.col > 1) area.width = COLS - area.col - 1;
+    return area;
+}
+
+void ui_formula_bar(UI *u, const char *text, bool editing) {
+    UiInputArea area = ui_formula_area();
+    bar(u, area.row, P_GRID);
+    if (area.col) {
+        char address[32], label[48];
+        address_format((CellAddress){u->row, u->col}, address, sizeof address);
+        snprintf(label, sizeof label, " %-8s |", address);
+        ui_text(area.row, 0, UI_FORMULA_LABEL_COL, label);
+        attrset(u->colors ? COLOR_PAIR(editing ? P_ACTIVE : P_HEADER)
+                          : (editing ? A_REVERSE | A_BOLD : A_BOLD));
+        ui_text(area.row, UI_FORMULA_LABEL_COL, 5, " fx  ");
+        attrset(u->colors ? COLOR_PAIR(P_GRID) : A_NORMAL);
+    }
+    ui_text(area.row, area.col, area.width, text);
+}
 /* Recompute the viewport after every resize; keep the selected address in
  * view while preserving as much of the previous scroll position as possible. */
 static void viewport(UI *u) {
@@ -38,8 +63,7 @@ static void viewport(UI *u) {
 }
 
 static void chrome(UI *u) {
-    char b[sizeof u->path + 32], a[32];
-    address_format((CellAddress){u->row, u->col}, a, sizeof a);
+    char b[sizeof u->path + 32];
     bar(u, 0, P_GREEN);
     attron(A_BOLD);
     snprintf(b, sizeof b, "  T-Excel   |   %s%s", u->path[0] ? u->path : "Book1.csv",
@@ -47,11 +71,8 @@ static void chrome(UI *u) {
     ui_text(0, 0, COLS, b);
     attroff(A_BOLD);
     bar(u, 1, P_GREEN);
-    ui_text(1, 1, COLS - 2, "^S Save   ^O Open   ^G Go to   F2 Edit   F9 Recalculate   ^Q Quit");
-    bar(u, 2, P_GRID);
-    snprintf(b, sizeof b, " %-8s | fx  ", a);
-    ui_text(2, 0, 16, b);
-    ui_text(2, 16, COLS - 16, sheet_raw(*u->sheet, u->row, u->col));
+    ui_text(1, 1, COLS - 2, "^S Save   ^O Open   ^G Go to   F2 / ^E Edit   F9 Recalculate   ^Q Quit");
+    ui_formula_bar(u, sheet_raw(*u->sheet, u->row, u->col), false);
 }
 
 static void grid(UI *u) {
@@ -121,7 +142,7 @@ static void status(UI *u) {
     ui_text(LINES - 2, 1, COLS - 2, u->message);
     bar(u, LINES - 1, P_HEADER);
     ui_text(LINES - 1, 1, COLS - 2,
-            "F1 Help  |  Arrows / Tab / Enter move  |  Type to replace  |  Del clear");
+            "F1 Help  |  Click fx / F2 / ^E edit  |  Type to replace  |  Del clear");
 }
 
 /* Do not calculate grid coordinates until the minimum layout fits. Prompts

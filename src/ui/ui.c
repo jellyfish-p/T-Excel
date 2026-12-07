@@ -6,7 +6,7 @@
 
 static bool confirm(UI *u, const char *message) {
     char answer[32];
-    return ui_edit(u, message, "", 0, false, answer, sizeof answer) &&
+    return ui_prompt(u, message, "", answer, sizeof answer) &&
            (answer[0] == 'y' || answer[0] == 'Y');
 }
 
@@ -15,7 +15,7 @@ static bool confirm(UI *u, const char *message) {
 static void save(UI *u) {
     char path[4097];
     snprintf(path, sizeof path, "%s", u->path);
-    if (!path[0] && !ui_edit(u, "Save CSV path: ", "", 0, false, path, sizeof path))
+    if (!path[0] && !ui_prompt(u, "Save CSV path: ", "", path, sizeof path))
         return;
     if (!path[0] || !sheet_save_csv(*u->sheet, path, u->message, sizeof u->message))
         return;
@@ -30,7 +30,7 @@ static void open_sheet(UI *u) {
     char path[4097];
     if (u->dirty && !confirm(u, "Discard unsaved changes and open? y/N: "))
         return;
-    if (!ui_edit(u, "Open CSV path: ", u->path, 0, false, path, sizeof path) || !path[0])
+    if (!ui_prompt(u, "Open CSV path: ", u->path, path, sizeof path) || !path[0])
         return;
     Sheet *next = sheet_load_csv(path, TEXCEL_DEFAULT_ROWS, TEXCEL_DEFAULT_COLS, u->message,
                                  sizeof u->message);
@@ -47,7 +47,7 @@ static void open_sheet(UI *u) {
 static void go_to(UI *u) {
     char input[128];
     CellAddress dest;
-    if (!ui_edit(u, "Go to cell: ", "", 0, false, input, sizeof input))
+    if (!ui_prompt(u, "Go to cell: ", "", input, sizeof input))
         return;
     if (address_parse(input, &dest) && dest.row < sheet_rows(*u->sheet) &&
         dest.col < sheet_cols(*u->sheet)) {
@@ -62,8 +62,7 @@ static void go_to(UI *u) {
  * Key type, rather than its numeric value, distinguishes F2 from Unicode. */
 static void edit_current(UI *u, UiRune key, bool replace) {
     char input[TEXCEL_MAX_INPUT + 1];
-    if (!ui_edit(u, "Edit (Enter saves / Esc cancels): ", sheet_raw(*u->sheet, u->row, u->col), key,
-                 replace, input, sizeof input))
+    if (!ui_edit_cell(u, key, replace, input, sizeof input))
         return;
     if (strcmp(input, sheet_raw(*u->sheet, u->row, u->col)) == 0)
         return;
@@ -81,8 +80,9 @@ static void help(void) {
         "T-Excel keyboard reference",
         "",
         "Arrows / Tab / Enter    Move between cells",
-        "F2                     Edit; Enter commits, Esc / Ctrl+C cancels",
-        "Type                   Replace current cell; Del clears",
+        "F2 / Ctrl+E / click fx  Edit in formula bar; Enter commits",
+        "Esc / Ctrl+C           Cancel editing, keep original content",
+        "Type                   Replace in formula bar; Del clears",
         "Ctrl+S                 Save cells and formulas as UTF-8 CSV",
         "Ctrl+O                 Open CSV; confirms unsaved changes",
         "Ctrl+G                 Go to an A1 address",
@@ -148,7 +148,14 @@ static bool setup(UI *u) {
 
 static void mouse_select(UI *u) {
     MEVENT event;
-    if (getmouse(&event) != OK || event.y < 4 || event.y >= LINES - 4 || event.x < 6)
+    if (getmouse(&event) != OK || !(event.bstate & BUTTON1_CLICKED) ||
+        LINES < 12 || COLS < 48)
+        return;
+    if (event.y == UI_FORMULA_ROW && event.x >= UI_FORMULA_LABEL_COL && event.x < COLS) {
+        edit_current(u, 0, false);
+        return;
+    }
+    if (event.y < 4 || event.y >= LINES - 4 || event.x < 6 || event.x >= COLS)
         return;
     size_t row = u->top + (size_t)(event.y - 4);
     size_t col = u->left + (size_t)((event.x - 6) / 13);
@@ -251,6 +258,9 @@ static bool dispatch(UI *u, int type, UiRune key) {
     case 7:
         go_to(u);
         break;
+    case 5:
+        edit_current(u, 0, false);
+        break;
     case '\t':
         if (u->col + 1 < sheet_cols(*u->sheet)) {
             u->col++;
@@ -295,7 +305,7 @@ int ui_run(Sheet **sheet, const char *initial_path) {
     }
     if (!setup(&u))
         return 1;
-    snprintf(u.message, sizeof u.message, "Ready. F1 opens keyboard help.");
+    snprintf(u.message, sizeof u.message, "Ready. Click fx or press F2 / Ctrl+E to edit. F1 opens help.");
     bool running = true;
     while (running) {
         ui_render(&u);
