@@ -44,4 +44,4 @@ UI 只处理导航、编辑、显示和文件命令，计算逻辑留在核心�
 
 ## 验证
 
-CTest 的 `basics` 检查地址和值，`formula` 检查语法、优先级、函数、随机输入及错误，`engine` 检查依赖、循环、批处理、3000 级长链和随机编辑后的增量／全量结果一致性，`io` 检查 UTF-8、CSV 转义、公式往返、空文件及失败路径。两个 CLI 测试覆盖命令行计算和示例文件检查；`terminal_ui` 通过纯 C 的 `forkpty` 启动真实程序，验证中文、公式、取消编辑、保存与退出，并设定超时和清理流程。核心测试基于 `assert`，CMake 在 Release 下也显式保留断言。CI 配置使用 Linux GCC 与 Clang，并包含 ASan/UBSan 和不依赖 ncurses 的构建；Windows 的 `windows_terminal_ui` 则用 `CreatePseudoConsole` 启动实际原生程序，验证中文与补充平面字符、编辑取消、Unicode 文件名、覆盖保存、窗口尺寸变化和退出。终端颜色与字体最终取决于用户的终端。
+CTest 的 `basics` 检查地址和值，`formula` 检查语法、优先级、函数、随机输入及错误，`engine` 检查依赖、循环、批处理、3000 级长链和随机编辑后的增量／全量结果一致性，`io` 检查 UTF-8、CSV 转义、公式往返、空文件及失败路径。两个 CLI 测试覆盖命令行计算和示例文件检查；`terminal_ui` 通过纯 C 的 `forkpty` 启动真实程序，验证中文、公式、取消编辑、保存与退出，并设定超时和清理流程。核心测试基于 `assert`，CMake 在 Release 下也显式保留断言。GitHub Actions CI 已关闭且工作流配置已移除，CMake/CTest、ASan/UBSan 和 headless 构建仍可手动执行；Windows 的 `windows_terminal_ui` 则用 `CreatePseudoConsole` 启动实际原生程序，验证中文与补充平面字符、编辑取消、Unicode 文件名、覆盖保存、窗口尺寸变化和退出。终端颜色与字体最终取决于用户的终端。

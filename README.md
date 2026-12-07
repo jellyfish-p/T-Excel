@@ -6,6 +6,8 @@ T-Excel 是用 C17 编写的终端电子表格。界面采用 Excel 风格布局
 
 ## 构建与测试
 
+GitHub Actions CI 已关闭，工作流配置已移除；仍可手动执行以下构建和测试命令。
+
 需要 C17 编译器和 CMake。Windows 原生构建不需要 ncurses、MSYS2 运行时或 WSL；当前实测工具链为 MinGW-w64 GCC 16.2.0。macOS/Linux 交互界面需要宽字符 ncurses 开发库。Debian/Ubuntu 可运行 `sudo apt install build-essential cmake libncurses-dev`；macOS 安装 Xcode Command Line Tools 后运行 `brew install cmake ncurses`，CMake 会优先查找 Homebrew 的 ncursesw。终端应使用 UTF-8 locale。
 
 ```sh
